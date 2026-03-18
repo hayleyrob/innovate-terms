@@ -1,12 +1,24 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import TermsModal, { Icons } from './components/TermsModal';
+
+interface InnovateTermsConfig {
+  tosUrl?: string;
+  company?: string;
+  embedMode?: boolean;
+}
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function Home() {
   const [showTerms, setShowTerms] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [itConfig, setItConfig] = useState<InnovateTermsConfig>({});
+
+  useEffect(() => {
+    const config = (window as unknown as { InnovateTermsConfig?: InnovateTermsConfig }).InnovateTermsConfig;
+    if (config) setItConfig(config);
+  }, []);
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#09090b', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
@@ -53,7 +65,14 @@ export default function Home() {
         </p>
       </div>
 
-      <TermsModal isOpen={showTerms} onClose={() => setShowTerms(false)} onAgree={() => { setAgreedToTerms(true); setShowTerms(false); }} />
+      <TermsModal
+        isOpen={showTerms}
+        onClose={() => setShowTerms(false)}
+        onAgree={() => { setAgreedToTerms(true); setShowTerms(false); }}
+        autoTosUrl={itConfig.tosUrl}
+        autoCompany={itConfig.company}
+        embedMode={itConfig.embedMode}
+      />
 
       <div style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', fontSize: 12, color: '#52525b' }}>
         Terms powered by <span style={{ color: '#3b82f6', fontWeight: 500 }}>InnovateTerms</span>

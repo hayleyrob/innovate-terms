@@ -126,16 +126,18 @@ const useIsMobile = () => {
 const InputScreen = ({
   onAnalyze,
   onUseSample,
+  initialError,
 }: {
   onAnalyze: (tosText: string, company: string) => void;
   onUseSample: () => void;
+  initialError?: string;
 }) => {
-  const [mode, setMode] = useState<'url' | 'paste'>('url');
+  const [mode, setMode] = useState<'url' | 'paste'>(initialError ? 'paste' : 'url');
   const [url, setUrl] = useState('');
   const [pastedText, setPastedText] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError || '');
 
   const handleAnalyze = async () => {
     setError('');
@@ -277,10 +279,16 @@ const TermsModal = ({
   isOpen,
   onClose,
   onAgree,
+  autoTosUrl,
+  autoCompany,
+  embedMode,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onAgree: () => void;
+  autoTosUrl?: string;
+  autoCompany?: string;
+  embedMode?: boolean;
 }) => {
   const [screen, setScreen] = useState<'input' | 'terms'>('input');
   const [company, setCompany] = useState('');
@@ -292,6 +300,8 @@ const TermsModal = ({
   const [expandedClause, setExpandedClause] = useState<string | null>(null);
   const [reviewedSections, setReviewedSections] = useState<Set<string>>(new Set());
   const [isStreaming, setIsStreaming] = useState(false);
+  const [isFetching, setIsFetching] = useState(false);
+  const [autoFetchError, setAutoFetchError] = useState('');
   const isMobile = useIsMobile();
 
   const SECTION_ORDER = ['data', 'rights', 'company', 'liability', 'security'];
@@ -303,6 +313,46 @@ const TermsModal = ({
     security:  { title: 'Security',       icon: 'lock'     },
   };
 
+  // Auto-fetch when modal opens with a pre-configured URL
+  React.useEffect(() => {
+    if (!isOpen || !autoTosUrl) return;
+    setAutoFetchError('');
+    setScreen('terms');
+    setCompany(autoCompany || '');
+    setSections([]);
+    setSectionsDone(new Set());
+    setReviewedSections(new Set());
+    setExpandedClause(null);
+    setActiveSection('data');
+    setLoadingSection('data');
+    setIsFetching(true);
+    setIsStreaming(false);
+
+    fetch('/api/fetch-tos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: autoTosUrl }),
+    })
+      .then(res => res.json().then(data => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        setIsFetching(false);
+        if (!ok) throw new Error(data.error || 'Failed to fetch terms');
+        const resolvedCompany = autoCompany || data.company || '';
+        setCompany(resolvedCompany);
+        handleAnalyzed(data.text, resolvedCompany);
+      })
+      .catch(err => {
+        console.error('Auto-fetch error:', err);
+        setIsFetching(false);
+        setIsStreaming(false);
+        setLoadingSection(null);
+        setAutoFetchError(err.message || 'Failed to fetch terms. Please paste the text directly.');
+        setScreen('input');
+      });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, autoTosUrl]);
+
+  // Shared by both manual input and auto-detect flows
   const handleAnalyzed = async (tosText: string, companyName: string) => {
     setScreen('terms');
     setCompany(companyName);
@@ -321,7 +371,7 @@ const TermsModal = ({
         body: JSON.stringify({ text: tosText, company: companyName }),
       });
 
-      // Cached response — comes back as JSON directly
+      // Check content-type first — cached hits return application/json
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const result = await res.json();
@@ -336,10 +386,10 @@ const TermsModal = ({
         return;
       }
 
-      // Streaming response
+      // Streaming SSE response
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
-      let buffer = '';
+      let jsonBuffer = '';
 
       while (true) {
         const { done, value } = await reader.read();
@@ -350,18 +400,15 @@ const TermsModal = ({
 
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
-          const data = line.slice(6).trim();
           try {
-            const parsed = JSON.parse(data);
+            const parsed = JSON.parse(line.slice(6));
 
             if (parsed.chunk) {
-              buffer += parsed.chunk;
-              // Try to extract completed sections from the buffer as they arrive
-              extractSectionsFromBuffer(buffer);
+              jsonBuffer += parsed.chunk;
+              extractSectionsFromBuffer(jsonBuffer);
             }
 
             if (parsed.done && parsed.result) {
-              // Final complete result — set everything
               setCompany(parsed.result.company || companyName);
               setReadTime(parsed.result.readTime || 3);
               setSections(parsed.result.sections || []);
@@ -371,7 +418,7 @@ const TermsModal = ({
               return;
             }
           } catch {
-            // skip malformed lines
+            // skip malformed SSE lines
           }
         }
       }
@@ -503,7 +550,7 @@ const TermsModal = ({
                 </h2>
                 {screen === 'terms' && (
                   <p style={{ color: '#52525b', fontSize: 12, margin: '2px 0 0' }}>
-                    {isStreaming ? 'Analyzing with Claude...' : `${readTime} min read · AI-analyzed by Claude`}
+                    {isFetching ? 'Fetching terms...' : isStreaming ? 'Analyzing with Claude...' : `${readTime} min read · AI-analyzed by Claude`}
                   </p>
                 )}
               </div>
@@ -518,6 +565,7 @@ const TermsModal = ({
             <div style={{ flex: 1, overflow: 'auto' }}>
               <InputScreen
                 onAnalyze={(tosText, companyName) => handleAnalyzed(tosText, companyName)}
+                initialError={autoFetchError}
                 onUseSample={() => {
                   setScreen('terms');
                   setCompany(sampleTerms.company);
@@ -720,15 +768,22 @@ const TermsModal = ({
               justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center',
               gap: isMobile ? 12 : 0, flexShrink: 0,
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {SECTION_ORDER.map(id => (
-                    <div key={id} style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: reviewedSections.has(id) ? '#22c55e' : '#3f3f46' }} />
-                  ))}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {SECTION_ORDER.map(id => (
+                      <div key={id} style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: reviewedSections.has(id) ? '#22c55e' : '#3f3f46' }} />
+                    ))}
+                  </div>
+                  <span style={{ fontSize: 13, color: '#71717a' }}>
+                    {reviewedSections.size} of {SECTION_ORDER.length} reviewed
+                  </span>
                 </div>
-                <span style={{ fontSize: 13, color: '#71717a' }}>
-                  {reviewedSections.size} of {SECTION_ORDER.length} reviewed
-                </span>
+                {embedMode && (
+                  <span style={{ fontSize: 11, color: '#3f3f46' }}>
+                    Powered by <span style={{ color: '#3b82f6', fontWeight: 500 }}>InnovateTerms</span>
+                  </span>
+                )}
               </div>
               <button
                 onClick={onAgree}
