@@ -100,11 +100,13 @@
           body: JSON.stringify({ url }),
         });
         const fetched = await fetchRes.json();
+        console.log('fetch-tos result:', { ok: fetchRes.ok, textLength: fetched.text?.length, error: fetched.error });
         if (!fetchRes.ok) throw new Error(fetched.error);
         text = fetched.text;
         if (!company) company = fetched.company;
       }
 
+      text = text.slice(0, 3000);
       showLoading('Analyzing with Claude AI...');
 
       const analyzeRes = await fetch(`${CONFIG.apiBase}/api/analyze`, {
@@ -112,6 +114,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, company }),
       });
+      console.log('analyze response:', { status: analyzeRes.status, contentType: analyzeRes.headers.get('content-type') });
 
       const contentType = analyzeRes.headers.get('content-type') || '';
 
@@ -138,10 +141,21 @@
             if (!line.startsWith('data: ')) continue;
             try {
               const parsed = JSON.parse(line.slice(6));
+              console.log('SSE event:', JSON.stringify(parsed));
+              if (parsed.error) {
+                console.error('Analyze error from server:', parsed);
+                showError('Analysis failed — please try again');
+                return;
+              }
               if (parsed.done && parsed.result) {
+                console.log('parsed.result:', JSON.stringify(parsed.result, null, 2));
                 termsData = parsed.result;
                 activeSection = parsed.result.sections[0]?.id || '';
-                renderTerms();
+                try {
+                  renderTerms();
+                } catch(e) {
+                  console.error('renderTerms error:', e);
+                }
                 return;
               }
             } catch {
@@ -179,7 +193,14 @@
   }
 
   function renderSidebar() {
-    const sidebar = document.getElementById('it-sidebar');
+    const body = document.getElementById('it-body');
+    let sidebar = document.getElementById('it-sidebar');
+    if (!sidebar) {
+      body.innerHTML = '';
+      sidebar = document.createElement('div');
+      sidebar.id = 'it-sidebar';
+      body.appendChild(sidebar);
+    }
     sidebar.innerHTML = termsData.sections.map(s => `
       <button class="it-nav-btn ${s.id === activeSection ? 'active' : ''}" onclick="window._IT.selectSection('${s.id}')">
         ${s.title}

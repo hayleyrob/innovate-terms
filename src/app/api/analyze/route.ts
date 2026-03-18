@@ -64,7 +64,8 @@ Return this exact JSON structure:
 }
 
 Sections (use these exact ids): data, rights, company, liability, security
-2-3 clauses per section. Be concise. Return only the JSON.`;
+2-3 clauses per section. Be concise.
+CRITICAL: Return only valid JSON. All string values must be on one line. No literal newlines inside strings.`;
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -74,10 +75,11 @@ Sections (use these exact ids): data, rights, company, liability, security
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 2000,
+        model: 'claude-sonnet-4-6',
+        max_tokens: 4000,
         temperature: 0,
         stream: true,
+        system: 'You are a JSON generator. You must return only valid, parseable JSON. Never include literal newline characters inside string values — use \\n instead. Never include unescaped quotes. Return only the JSON object with no other text.',
         messages: [{ role: 'user', content: prompt }],
       }),
     });
@@ -91,67 +93,64 @@ Sections (use these exact ids): data, rights, company, liability, security
       );
     }
 
-    // Stream the response back to the client
-    const stream = new TransformStream();
-    const writer = stream.writable.getWriter();
     const encoder = new TextEncoder();
 
-    (async () => {
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let fullText = '';
+    const stream = new ReadableStream({
+      async start(controller) {
+        const reader = response.body!.getReader();
+        const decoder = new TextDecoder();
+        let fullText = '';
 
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
 
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
+            const chunk = decoder.decode(value, { stream: true });
+            const lines = chunk.split('\n');
 
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const data = line.slice(6).trim();
-            if (data === '[DONE]') continue;
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              const data = line.slice(6).trim();
+              if (data === '[DONE]') continue;
 
-            try {
-              const event = JSON.parse(data);
-              if (event.type === 'content_block_delta' && event.delta?.text) {
-                fullText += event.delta.text;
-                await writer.write(
-                  encoder.encode(`data: ${JSON.stringify({ chunk: event.delta.text })}\n\n`)
-                );
-              }
-              if (event.type === 'message_stop') {
-                try {
+              try {
+                const event = JSON.parse(data);
+                if (event.type === 'content_block_delta' && event.delta?.text) {
+                  fullText += event.delta.text;
+                  controller.enqueue(
+                    encoder.encode(`data: ${JSON.stringify({ chunk: event.delta.text })}\n\n`)
+                  );
+                }
+                if (event.type === 'message_stop') {
                   let clean = fullText.replace(/```json\n?|```\n?/g, '').trim();
                   const start = clean.indexOf('{');
                   const end = clean.lastIndexOf('}');
-                  if (start === -1 || end === -1) throw new Error('No JSON found');
+                  if (start === -1 || end === -1) {
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: 'Parse failed' })}\n\n`));
+                    return;
+                  }
                   clean = clean.slice(start, end + 1);
-                  const parsed = JSON.parse(clean);
-                  cache.set(cacheKey, { result: parsed, timestamp: Date.now() });
-                  await writer.write(
-                    encoder.encode(`data: ${JSON.stringify({ done: true, result: parsed })}\n\n`)
-                  );
-                } catch (e) {
-                  console.error('JSON parse error:', fullText.slice(0, 500));
-                  await writer.write(
-                    encoder.encode(`data: ${JSON.stringify({ error: true })}\n\n`)
-                  );
+                  try {
+                    const parsed = JSON.parse(clean);
+                    cache.set(cacheKey, { result: parsed, timestamp: Date.now() });
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, result: parsed })}\n\n`));
+                  } catch {
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: 'Parse failed' })}\n\n`));
+                  }
                 }
+              } catch {
+                // skip malformed SSE lines
               }
-            } catch {
-              // skip malformed SSE lines
             }
           }
+        } finally {
+          controller.close();
         }
-      } finally {
-        await writer.close();
-      }
-    })();
+      },
+    });
 
-    return new Response(stream.readable, {
+    return new Response(stream, {
       headers: {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',

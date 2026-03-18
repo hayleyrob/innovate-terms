@@ -335,6 +335,7 @@ const TermsModal = ({
     })
       .then(res => res.json().then(data => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
+        console.log('fetch-tos response:', { ok, data, textLength: data.text?.length });
         setIsFetching(false);
         if (!ok) throw new Error(data.error || 'Failed to fetch terms');
         const resolvedCompany = autoCompany || data.company || '';
