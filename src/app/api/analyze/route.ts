@@ -1,7 +1,67 @@
 import { NextRequest, NextResponse } from 'next/server';
+import fs from 'fs';
 
-const cache = new Map<string, { result: unknown; timestamp: number }>();
+const CACHE_PATH = '/tmp/tos-cache.json';
 const CACHE_TTL = 1000 * 60 * 60; // 1 hour
+
+// In-memory cache, seeded from disk on first use
+let memCache: Record<string, { result: unknown; timestamp: number }> | null = null;
+
+function loadCache(): Record<string, { result: unknown; timestamp: number }> {
+  if (memCache) return memCache;
+  try {
+    memCache = JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8'));
+  } catch {
+    memCache = {};
+  }
+  return memCache!;
+}
+
+function saveCache(cache: Record<string, { result: unknown; timestamp: number }>) {
+  try {
+    fs.writeFileSync(CACHE_PATH, JSON.stringify(cache));
+  } catch {
+    // non-fatal — cache just won't persist this write
+  }
+}
+
+const SYSTEM_PROMPT = `You are a JSON generator that analyzes Terms of Service documents.
+Return only valid, parseable JSON — no other text, no markdown fences.
+Never include literal newline characters inside string values; use \\n instead.
+Never include unescaped quotes.
+
+Output this exact structure:
+{
+  "company": "string",
+  "version": null,
+  "lastUpdated": null,
+  "readTime": 3,
+  "sections": [
+    {
+      "id": "safety",
+      "title": "Safety & Limits",
+      "icon": "alert-triangle",
+      "description": "one sentence",
+      "clauses": [
+        {
+          "id": "safety-1",
+          "title": "short title",
+          "summary": "one line",
+          "plainEnglish": "2 sentences max",
+          "legalText": "brief excerpt",
+          "riskLevel": "safe|neutral|caution|warning",
+          "riskReason": "one sentence",
+          "industryComparison": "one sentence"
+        }
+      ]
+    }
+  ]
+}
+
+Sections (use these exact ids): safety, data, rights, company, liability, security
+2-3 clauses per section. Be concise.
+
+The 'safety' section is the most important. Surface any clause that a young or vulnerable user should understand before using the service. It should identify: AI reliability warnings (hallucination, not a source of truth, outputs may be wrong), mental health disclaimers (AI is not a therapist, not a substitute for professional help), age restrictions and parental consent requirements, user responsibility for how outputs are used, algorithm and recommendation system disclosures (how content is personalized, amplified, or filtered, and any acknowledgment that recommendation systems may promote engaging content regardless of whether it is healthy or accurate), addiction or compulsive use warnings if present, and any clauses that limit liability for psychological or emotional harm. Flag algorithm and recommendation system disclosures with riskLevel 'caution' or 'warning'. If no relevant safety clauses exist, include one clause noting that no safety disclosures were found.`;
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,50 +83,18 @@ export async function POST(req: NextRequest) {
     }
 
     const cacheKey = text.slice(0, 100);
-    const cached = cache.get(cacheKey);
+    const cache = loadCache();
+    const cached = cache[cacheKey];
     if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
       return NextResponse.json(cached.result);
     }
 
-    const prompt = `Analyze this Terms of Service and return ONLY a JSON object. No other text.
+    const userPrompt = `Analyze this Terms of Service and return ONLY a JSON object. No other text.
 
 Company: ${company || 'Unknown'}
 
 ToS text:
-${text.slice(0, 3000)}
-
-Return this exact JSON structure:
-{
-  "company": "string",
-  "version": null,
-  "lastUpdated": null,
-  "readTime": 3,
-  "sections": [
-    {
-      "id": "data",
-      "title": "Your Data",
-      "icon": "database",
-      "description": "one sentence",
-      "clauses": [
-        {
-          "id": "data-1",
-          "title": "short title",
-          "summary": "one line",
-          "plainEnglish": "2 sentences max",
-          "legalText": "brief excerpt",
-          "riskLevel": "safe|neutral|caution|warning",
-          "riskReason": "one sentence",
-          "industryComparison": "one sentence"
-        }
-      ]
-    }
-  ]
-}
-
-Sections (use these exact ids): safety, data, rights, company, liability, security
-2-3 clauses per section. Be concise.
-The 'safety' section is the most important. Surface any clause that a young or vulnerable user should understand before using the service. It should identify: AI reliability warnings (hallucination, not a source of truth, outputs may be wrong), mental health disclaimers (AI is not a therapist, not a substitute for professional help), age restrictions and parental consent requirements, user responsibility for how outputs are used, algorithm and recommendation system disclosures (how content is personalized, amplified, or filtered, and any acknowledgment that recommendation systems may promote engaging content regardless of whether it is healthy or accurate), addiction or compulsive use warnings if present, and any clauses that limit liability for psychological or emotional harm. Flag algorithm and recommendation system disclosures with riskLevel 'caution' or 'warning'. If no relevant safety clauses exist, include one clause noting that no safety disclosures were found.
-CRITICAL: Return only valid JSON. All string values must be on one line. No literal newlines inside strings.`;
+${text.slice(0, 2000)}`;
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -76,12 +104,12 @@ CRITICAL: Return only valid JSON. All string values must be on one line. No lite
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
-        max_tokens: 4000,
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 3000,
         temperature: 0,
         stream: true,
-        system: 'You are a JSON generator. You must return only valid, parseable JSON. Never include literal newline characters inside string values — use \\n instead. Never include unescaped quotes. Return only the JSON object with no other text.',
-        messages: [{ role: 'user', content: prompt }],
+        system: SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: userPrompt }],
       }),
     });
 
@@ -134,7 +162,8 @@ CRITICAL: Return only valid JSON. All string values must be on one line. No lite
                   clean = clean.slice(start, end + 1);
                   try {
                     const parsed = JSON.parse(clean);
-                    cache.set(cacheKey, { result: parsed, timestamp: Date.now() });
+                    cache[cacheKey] = { result: parsed, timestamp: Date.now() };
+                    saveCache(cache);
                     controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, result: parsed })}\n\n`));
                   } catch {
                     controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: 'Parse failed' })}\n\n`));
