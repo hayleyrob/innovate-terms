@@ -63,8 +63,9 @@ Return this exact JSON structure:
   ]
 }
 
-Sections (use these exact ids): data, rights, company, liability, security
+Sections (use these exact ids): safety, data, rights, company, liability, security
 2-3 clauses per section. Be concise.
+The 'safety' section is the most important. Surface any clause that a young or vulnerable user should understand before using the service. It should identify: AI reliability warnings (hallucination, not a source of truth, outputs may be wrong), mental health disclaimers (AI is not a therapist, not a substitute for professional help), age restrictions and parental consent requirements, user responsibility for how outputs are used, algorithm and recommendation system disclosures (how content is personalized, amplified, or filtered, and any acknowledgment that recommendation systems may promote engaging content regardless of whether it is healthy or accurate), addiction or compulsive use warnings if present, and any clauses that limit liability for psychological or emotional harm. Flag algorithm and recommendation system disclosures with riskLevel 'caution' or 'warning'. If no relevant safety clauses exist, include one clause noting that no safety disclosures were found.
 CRITICAL: Return only valid JSON. All string values must be on one line. No literal newlines inside strings.`;
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {

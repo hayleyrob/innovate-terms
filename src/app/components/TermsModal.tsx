@@ -52,8 +52,9 @@ export const Icons = {
   check:    <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" /></svg>,
   chevron:  <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>,
   link:     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg>,
-  paste:    <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>,
-  sparkle:  <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M5 3l1.5 4.5L11 9l-4.5 1.5L5 15l-1.5-4.5L-1 9l4.5-1.5L5 3zM19 3l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3zM19 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z" /></svg>,
+  paste:         <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>,
+  sparkle:       <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M5 3l1.5 4.5L11 9l-4.5 1.5L5 15l-1.5-4.5L-1 9l4.5-1.5L5 3zM19 3l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3zM19 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z" /></svg>,
+  'alert-triangle': <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01" /></svg>,
 };
 
 const getIcon = (iconName: string) => Icons[iconName as keyof typeof Icons] || Icons.database;
@@ -65,6 +66,15 @@ const sampleTerms: TermsDocument = {
   lastUpdated: '2026-01-15',
   readTime: 3,
   sections: [
+    {
+      id: 'safety', title: 'Safety & Limits', icon: 'alert-triangle',
+      description: 'Wellbeing, age restrictions, and platform influence disclosures',
+      clauses: [
+        { id: 'sf1', title: 'AI Output Reliability', summary: 'Outputs may be inaccurate — verify independently', plainEnglish: 'CloudSync Pro uses AI features that can produce incorrect or misleading outputs. Do not rely on AI-generated content as a source of truth for important decisions.', legalText: 'AI-generated content is provided "as is" and may contain errors. Users assume all responsibility for reliance on such output.', riskLevel: 'caution', riskReason: 'AI tools can hallucinate — flag for any service using AI assistance', industryComparison: 'Standard disclaimer but often buried in longer ToS' },
+        { id: 'sf2', title: 'Age Requirements', summary: 'Must be 13+ to use; under 18 requires parental consent', plainEnglish: 'You must be at least 13 years old. If you are under 18, a parent or guardian must review and agree to these terms on your behalf.', legalText: 'Service is not intended for users under the age of thirteen (13). Users under eighteen (18) require verifiable parental consent.', riskLevel: 'neutral', riskReason: 'Age gate is present and clearly stated', industryComparison: 'Standard COPPA compliance' },
+        { id: 'sf3', title: 'No Mental Health Substitute', summary: 'Not a replacement for professional help', plainEnglish: 'This service is not a therapist, counselor, or medical provider. If you are in distress, please contact a qualified professional or crisis service.', legalText: 'CloudSync Pro does not provide medical, psychological, or therapeutic services. Nothing herein constitutes professional advice.', riskLevel: 'safe', riskReason: 'Explicit disclaimer is a positive signal', industryComparison: 'Better than average — many services omit this entirely' },
+      ],
+    },
     {
       id: 'data', title: 'Your Data', icon: 'database',
       description: 'How we collect, store, and use your information',
@@ -302,15 +312,17 @@ const TermsModal = ({
   const [isStreaming, setIsStreaming] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
   const [autoFetchError, setAutoFetchError] = useState('');
+  const readerRef = React.useRef<ReadableStreamDefaultReader | null>(null);
   const isMobile = useIsMobile();
 
-  const SECTION_ORDER = ['data', 'rights', 'company', 'liability', 'security'];
+  const SECTION_ORDER = ['safety', 'data', 'rights', 'company', 'liability', 'security'];
   const SECTION_LABELS: Record<string, { title: string; icon: string }> = {
-    data:      { title: 'Your Data',      icon: 'database' },
-    rights:    { title: 'Your Rights',    icon: 'shield'   },
-    company:   { title: 'Company Rights', icon: 'building' },
-    liability: { title: 'Liability',      icon: 'scale'    },
-    security:  { title: 'Security',       icon: 'lock'     },
+    safety:    { title: 'Safety & Limits', icon: 'alert-triangle' },
+    data:      { title: 'Your Data',       icon: 'database' },
+    rights:    { title: 'Your Rights',     icon: 'shield'   },
+    company:   { title: 'Company Rights',  icon: 'building' },
+    liability: { title: 'Liability',       icon: 'scale'    },
+    security:  { title: 'Security',        icon: 'lock'     },
   };
 
   // Auto-fetch when modal opens with a pre-configured URL
@@ -323,8 +335,8 @@ const TermsModal = ({
     setSectionsDone(new Set());
     setReviewedSections(new Set());
     setExpandedClause(null);
-    setActiveSection('data');
-    setLoadingSection('data');
+    setActiveSection('safety');
+    setLoadingSection('safety');
     setIsFetching(true);
     setIsStreaming(false);
 
@@ -361,8 +373,8 @@ const TermsModal = ({
     setSectionsDone(new Set());
     setReviewedSections(new Set());
     setExpandedClause(null);
-    setActiveSection('data');
-    setLoadingSection('data');
+    setActiveSection('safety');
+    setLoadingSection('safety');
     setIsStreaming(true);
 
     try {
@@ -388,12 +400,12 @@ const TermsModal = ({
       }
 
       // Streaming SSE response
-      const reader = res.body!.getReader();
+      readerRef.current = res.body!.getReader();
       const decoder = new TextDecoder();
       let jsonBuffer = '';
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readerRef.current.read();
         if (done) break;
 
         const chunk = decoder.decode(value, { stream: true });
@@ -475,7 +487,6 @@ const TermsModal = ({
           });
           const nextLoading = SECTION_ORDER[idx + 1] || null;
           setLoadingSection(nextLoading);
-          if (idx === 0) setActiveSection(sectionObj.id);
         }
       } catch {
         // section JSON not yet complete
@@ -627,6 +638,8 @@ const TermsModal = ({
                     const isLoading = loadingSection === id;
                     const label = SECTION_LABELS[id];
                     const isActive = activeSection === id && isDone;
+                    const isSafety = id === 'safety';
+                    const activeBorderColor = isSafety ? '#f59e0b' : '#3b82f6';
                     return (
                       <button
                         key={id}
@@ -637,16 +650,21 @@ const TermsModal = ({
                           display: 'flex', alignItems: 'center', gap: 12,
                           border: 'none', cursor: isDone ? 'pointer' : 'default', textAlign: 'left',
                           backgroundColor: isActive ? '#27272a' : 'transparent',
-                          borderLeft: isActive ? '2px solid #3b82f6' : '2px solid transparent',
+                          borderLeft: isActive ? `2px solid ${activeBorderColor}` : '2px solid transparent',
                           opacity: !isDone && !isLoading ? 0.4 : 1,
                         }}
                       >
-                        <span style={{ color: isActive ? '#fff' : '#71717a', display: 'flex', flexShrink: 0 }}>
+                        <span style={{ color: isActive ? (isSafety ? '#f59e0b' : '#fff') : (isSafety ? '#a16207' : '#71717a'), display: 'flex', flexShrink: 0 }}>
                           {getIcon(label.icon)}
                         </span>
-                        <span style={{ fontSize: 14, fontWeight: 500, color: isActive ? '#fff' : '#71717a', flex: 1 }}>
+                        <span style={{ fontSize: 14, fontWeight: 500, color: isActive ? '#fff' : (isSafety ? '#ca8a04' : '#71717a'), flex: 1 }}>
                           {label.title}
                         </span>
+                        {isSafety && isDone && (
+                          <span style={{ color: '#f59e0b', display: 'flex', flexShrink: 0, opacity: 0.8 }}>
+                            <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01" /></svg>
+                          </span>
+                        )}
                         {isLoading ? (
                           <span style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid #3b82f6', borderTopColor: 'transparent', display: 'inline-block', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
                         ) : (
@@ -671,6 +689,14 @@ const TermsModal = ({
                     <p style={{ color: '#71717a', fontSize: 13, marginBottom: 20 }}>
                       {currentSection.clauses.length} key points · Click each to learn more
                     </p>
+
+                    {activeSection === 'safety' && (
+                      <div style={{ padding: '12px 16px', backgroundColor: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 10, marginBottom: 16 }}>
+                        <p style={{ color: '#ca8a04', fontSize: 13, lineHeight: 1.6, margin: 0 }}>
+                          These clauses affect your wellbeing and how the platform influences your behavior. They are rarely read but often the most important.
+                        </p>
+                      </div>
+                    )}
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {currentSection.clauses.map(clause => {
